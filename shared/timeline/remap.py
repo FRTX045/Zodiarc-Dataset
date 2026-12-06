@@ -23,8 +23,16 @@ What survives, exactly:
 - every line, byte for byte apart from the bracketed timestamp field
 - every truth record, re-numbered but otherwise untouched
 - the pairing between line N and record N
-- the order of requests *within* a session
+- the order of requests *within* a session, except for an unpaced tool
+  address whose captured times are not in log order: its requests ship in
+  the order of those times
 - one session per client at a time, so episode groups stay contiguous
+
+A session is one visit when the build recorded visits (a persona's visit, a
+campaign, a tool's run, the malformed-noise source), and one episode
+otherwise, as in builds made before visits were recorded. Inside a visit, a
+change of activity is paced like any other request rather than given a start
+of its own.
 
 What changes:
 

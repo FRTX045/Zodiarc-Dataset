@@ -44,6 +44,8 @@ ASSETS = (
     "truth.jsonl",
     "access.raw.log",
     "truth.raw.jsonl",
+    "visits.txt",
+    "visits.raw.txt",
     "access.apache.log",
     "access.tagged.log",
     "error.log",

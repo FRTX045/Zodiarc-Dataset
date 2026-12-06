@@ -63,6 +63,14 @@ class TestWhichFilesAreAssets(unittest.TestCase):
         self.assertNotIn("access.raw.log", names)
         self.assertNotIn("truth.raw.jsonl", names)
 
+    def test_a_build_s_visits_are_packaged(self):
+        # Rendering and relabelling replay the remap from visits.raw.txt, so
+        # a release without it cannot be reproduced.
+        dataset = a_dataset(extra=("visits.txt", "visits.raw.txt"))
+        names = {p.name for p in assets_for(dataset)}
+        self.assertIn("visits.txt", names)
+        self.assertIn("visits.raw.txt", names)
+
     def test_an_unexpected_file_is_left_alone(self):
         # A stray file is not silently swept into a release.
         names = {p.name for p in assets_for(a_dataset(extra=("notes.txt",)))}

@@ -105,7 +105,10 @@ which would let the browser mint its own request ids and declare its own
 labels, but it disables the HTTP cache — and the cache is most of the reason
 to run a browser at all. The tag proxy mints the ids instead, so this traffic
 is labelled per request, and a browser `instance_id` is a run of one activity
-rather than a whole session.
+rather than a whole session. A page's stylesheets, scripts and API calls stay
+in the page's episode. The browser names its visit in an `X-Zodiarc-Visit`
+header, which the proxy records and strips, so the remap places the visit as
+one session.
 
 ### Which tools produced the attack traffic
 

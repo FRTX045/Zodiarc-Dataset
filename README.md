@@ -32,9 +32,14 @@ The terms the rest of this page uses:
   by a log generator;
 - the **timestamps in `access.log` are rewritten** onto the arrival curves the
   plan was drawn from, because the harness issues the plan far faster than real
-  visitors arrive. Every other byte of every line, and the order of requests
-  within each session, is as Apache wrote it, and `access.raw.log` ships
-  alongside with the timestamps Apache actually wrote.
+  visitors arrive. Each visit (a persona's visit, an attack campaign, a tool's
+  run, the malformed-noise source) is placed as one session, and a change of
+  activity inside a visit is paced like any other click, so episode
+  boundaries keep realistic gaps. Every other byte of every line, and the
+  order of requests within each visit, is as Apache wrote it, and
+  `access.raw.log` ships alongside with the timestamps Apache actually wrote.
+  The 2026-10-06 releases predate this and placed each episode as its own
+  session.
 - the **other 20 formats are rendered**, never captured: no nginx, IIS or CDN
   served this traffic. See [The same traffic in 21 formats](#the-same-traffic-in-21-formats).
 
@@ -119,6 +124,8 @@ build, regenerate them:
 - the full `access.log` and `truth.jsonl`
 - `access.raw.log` and `truth.raw.jsonl` — the log the server actually wrote,
   before timestamps were rewritten, and its truth file
+- `visits.txt` and `visits.raw.txt` — each line's visit, in shipped and in
+  captured order; the rewrite places one visit as one session
 - `access.apache.log` — Apache's own independently written Combined log, so
   the derived-vs-Apache comparison can be repeated
 - `access.tagged.log` and `error.log`

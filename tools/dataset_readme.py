@@ -61,8 +61,11 @@ the sockets allow, so the capture covers
 {clock['captured_span_seconds']:,.0f} seconds — the request *sequence* is
 meaningful and the timing is not.
 
-The rewrite moves each session's start onto the same diurnal and weekly curves
-the driver plans against, and reconstructs the spacing inside a session from
+A session here is one visit: a persona's visit, an attack campaign, a tool's
+run, or the malformed-noise source. The rewrite moves each session's start
+onto the same diurnal and weekly curves the driver plans against, and
+reconstructs the spacing inside a session, including across a change of
+activity, from
 what each request was: a subresource follows its page in milliseconds, a
 person reads for a few seconds before clicking, an operator waits longer
 because they are reading what came back. Every other byte of every line, and
@@ -153,7 +156,8 @@ HTTP cache — and the cache is most of why running a browser is worth anything.
 The tag proxy mints the ids instead, exactly as it does for the security
 tools, so this traffic is labelled per request. One consequence: a browser
 `instance_id` is a run of one activity rather than a whole session, which is
-what `instance_id` already means for every proxy-labelled source here."""
+what `instance_id` already means for every proxy-labelled source here. A
+page's stylesheets, scripts and API calls stay in the page's episode."""
     else:
         browser_text = ("No headless-browser traffic in this build. The "
                         "cascades are real requests for real subresources, "
