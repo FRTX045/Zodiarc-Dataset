@@ -227,6 +227,9 @@ class Operator:
             "instance_id": None,
             "activity": step.activity,
             "campaign": self.campaign.name,
+            # One campaign run is one sitting: its phases are episodes within
+            # one visit, so the remap keeps them minutes apart, not hours.
+            "visit": f"campaign-{self.campaign.name}",
             # What we predicted this campaign would manage. A prediction and
             # nothing more -- `achieved` below is what the run actually got,
             # stamped once the run is over and the answer is known.

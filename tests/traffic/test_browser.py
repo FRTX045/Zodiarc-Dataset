@@ -224,5 +224,14 @@ class TestTheUserAgents(unittest.TestCase):
                 self.assertTrue(persona.user_agent.startswith("Mozilla/5.0"))
 
 
+
+class TestTheVisitHeader(unittest.TestCase):
+
+    def test_each_visit_is_named_after_its_persona_and_number(self):
+        from browser import visit_headers
+        self.assertEqual(visit_headers("desktop-returning", 1),
+                         {"X-Zodiarc-Visit": "browser-desktop-returning-1"})
+
+
 if __name__ == "__main__":
     unittest.main()

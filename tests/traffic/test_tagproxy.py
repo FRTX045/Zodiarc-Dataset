@@ -20,8 +20,8 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1].parent
            / "projects" / "apache-shopfront" / "traffic"))
 
-from tagproxy import (TagLedger, UnknownPortError, build_forward,  # noqa: E402
-                      split_head)
+from tagproxy import (VISIT_HEADER, TagLedger, UnknownPortError,  # noqa: E402
+                      build_forward, split_head)
 
 PORT_MAP = {
     8080: {"mode": "peer", "actor": "tool"},
@@ -94,6 +94,26 @@ class TestBuildForward(unittest.TestCase):
         # becomes confidently wrong.
         with self.assertRaises(UnknownPortError):
             forward(port=9999)
+
+
+class TestTheVisitHeader(unittest.TestCase):
+    """A browser names its visit in a header only the proxy reads."""
+
+    def test_the_visit_header_is_recorded_and_not_forwarded(self):
+        result = forward(headers=HEADERS + ["x-zodiarc-visit: browser-p-0"],
+                         port=8101)
+        self.assertEqual(result.visit, "browser-p-0")
+        self.assertFalse([h for h in result.headers
+                          if h.lower().startswith(VISIT_HEADER.lower())])
+
+    def test_without_the_header_there_is_no_visit(self):
+        self.assertIsNone(forward().visit)
+
+    def test_the_ledger_carries_the_visit(self):
+        fh = io.StringIO()
+        TagLedger(fh).record(request_id="r1", client_ip="100.64.3.7",
+                             actor="browser", method="GET", path="/", visit="v")
+        self.assertEqual(json.loads(fh.getvalue())["visit"], "v")
 
 
 class TestForwardProxyRequestLine(unittest.TestCase):

@@ -102,16 +102,21 @@ class Ledger:
 
 
 class Episodes:
-    """Per-client episode ids, incremented when the activity changes."""
+    """Per-client episode ids, incremented when the activity or the visit changes.
+
+    A new visit always starts a new episode: two visits from one address are
+    two visitors, or one coming back, and never one activity however alike
+    their requests look.
+    """
 
     def __init__(self):
         self._seq = defaultdict(int)
         self._current = {}
 
-    def id_for(self, client_ip, activity):
-        if self._current.get(client_ip) != activity:
+    def id_for(self, client_ip, activity, visit=None):
+        if self._current.get(client_ip) != (visit, activity):
             self._seq[client_ip] += 1
-            self._current[client_ip] = activity
+            self._current[client_ip] = (visit, activity)
         return f"{client_ip}#{self._seq[client_ip]}"
 
 
@@ -147,7 +152,7 @@ class Driver:
 
     async def fetch(self, client, step_path, method, client_ip, agent,
                     category, activity, referer, extra_headers=None,
-                    login_as=None):
+                    login_as=None, visit=None):
         request_id = new_request_id()
         headers = {
             "X-Forwarded-For": client_ip,
@@ -189,7 +194,8 @@ class Driver:
             request_id=request_id, client_ip=client_ip, actor=ACTOR,
             ts=datetime.now(timezone.utc).isoformat(),
             method=method, path=step_path, category=category,
-            instance_id=self.episodes.id_for(client_ip, activity))
+            instance_id=self.episodes.id_for(client_ip, activity, visit),
+            visit=visit)
         self.issued += 1
         return response
 
@@ -221,7 +227,7 @@ class Driver:
         return self.rng.choice(category["products"])
 
     async def assets_for(self, client, html, page_path, client_ip, agent,
-                         activity, cache):
+                         activity, cache, visit=None):
         """Request the subresources the page references, the way a browser would.
 
         A browser holds what it already fetched. Refetching the stylesheet on
@@ -242,11 +248,12 @@ class Driver:
                 response = await self.fetch(
                     client, path, "GET", client_ip, agent, "static_asset",
                     activity, SITE + page_path,
-                    extra_headers={"If-Modified-Since": cache[path]})
+                    extra_headers={"If-Modified-Since": cache[path]},
+                    visit=visit)
             else:
                 response = await self.fetch(
                     client, path, "GET", client_ip, agent, "static_asset",
-                    activity, SITE + page_path)
+                    activity, SITE + page_path, visit=visit)
 
             if response is not None:
                 last_modified = response.headers.get("last-modified")
@@ -263,6 +270,10 @@ class Driver:
         else:
             client_ip = self.clients.draw(role)
         agent = self.agents.for_client(client_ip, ua_persona)
+
+        # One session is one visit. The remap places visits, not episodes, so
+        # this is what keeps a visitor's activities minutes apart, not hours.
+        visit = f"driver-{session.index}"
 
         async with self.per_client[client_ip]:
             steps = journey(session.persona, self.rng, self.catalogue)
@@ -290,7 +301,7 @@ class Driver:
                     response = await self.fetch(
                         client, path, step.method, client_ip, agent,
                         step.category, step.activity, referer,
-                        login_as=step.login_as)
+                        login_as=step.login_as, visit=visit)
 
                 if navigates(step):
                     previous = path
@@ -306,7 +317,7 @@ class Driver:
                     async with self.gate:
                         await self.assets_for(client, response.text, path,
                                               client_ip, agent, step.activity,
-                                              cache)
+                                              cache, visit=visit)
 
 
 async def main_async(args):

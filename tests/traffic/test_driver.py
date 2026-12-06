@@ -20,7 +20,8 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2]
            / "projects" / "apache-shopfront" / "traffic"))
 
-from driver import _ASSET, _ASSET_SUFFIXES, Episodes, navigates  # noqa: E402
+from driver import (_ASSET, _ASSET_SUFFIXES, Driver, Episodes,  # noqa: E402
+                    Ledger, navigates)
 
 
 class TestEpisodes(unittest.TestCase):
@@ -60,6 +61,48 @@ class TestEpisodes(unittest.TestCase):
         self.episodes.id_for("203.0.113.5", "basket")
         again = self.episodes.id_for("203.0.113.5", "browse")
         self.assertNotEqual(first, again)
+
+    def test_a_new_visit_starts_a_new_episode_even_for_the_same_activity(self):
+        # Two visits from one address are two visitors, or one coming back:
+        # never one activity, however alike their requests look.
+        a = self.episodes.id_for("1.2.3.4", "browse", "driver-1")
+        b = self.episodes.id_for("1.2.3.4", "browse", "driver-1")
+        c = self.episodes.id_for("1.2.3.4", "browse", "driver-2")
+        self.assertEqual((a, b, c), ("1.2.3.4#1", "1.2.3.4#1", "1.2.3.4#2"))
+
+
+class _Headers(dict):
+    def get_list(self, name):
+        return []
+
+
+class _Client:
+    """Answers every request with an empty 200, the way a test needs and no more."""
+
+    class cookies:  # noqa: N801 - mirrors httpx's attribute
+        @staticmethod
+        def clear():
+            pass
+
+    async def request(self, method, url, headers=None, content=None):
+        return type("Response", (), {"headers": _Headers(), "status_code": 200})()
+
+
+class TestTheLedgerRecordsTheVisit(unittest.TestCase):
+
+    def test_every_request_is_recorded_with_its_visit(self):
+        import asyncio
+        import io
+        import json
+
+        fh = io.StringIO()
+        driver = Driver({"users": [], "categories": []}, Ledger(fh), seed=1,
+                        concurrency=1)
+        asyncio.run(driver.fetch(_Client(), "/", "GET", "203.0.113.5", "UA",
+                                 "browsing", "browse", None, visit="driver-7"))
+        record = json.loads(fh.getvalue())
+        self.assertEqual(record["visit"], "driver-7")
+        self.assertEqual(record["instance_id"], "203.0.113.5#1")
 
 
 class TestAssetSelection(unittest.TestCase):

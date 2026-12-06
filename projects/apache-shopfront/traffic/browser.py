@@ -223,6 +223,15 @@ def _internal_links(page, base):
     return out
 
 
+def visit_headers(persona_name, visit):
+    """The header naming this visit, for the tag proxy to record.
+
+    Spelled out rather than imported: this runs in the browser image, which
+    does not carry `tagproxy.py`. The proxy strips it, so Apache never sees it.
+    """
+    return {"X-Zodiarc-Visit": f"browser-{persona_name}-{visit}"}
+
+
 def _browse(page, base, rng, depth, pace):
     """One visit: land on the site and follow links like a person."""
     reached = 0
@@ -303,6 +312,10 @@ def run(personas, *, seed, pace, headless=True):
                             has_touch=persona.mobile,
                             ignore_https_errors=True)
                     page = context.new_page()
+                    # Per page, not per context: the returning persona keeps
+                    # one context across visits, and each visit is its own.
+                    page.set_extra_http_headers(
+                        visit_headers(persona.name, visit))
                     landed += _browse(
                         page, base, rng,
                         rng.randint(*persona.depth), pace)

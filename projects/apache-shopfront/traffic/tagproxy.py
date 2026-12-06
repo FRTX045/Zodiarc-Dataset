@@ -41,6 +41,10 @@ UPSTREAM_PORT = 80
 #: joins to.
 _CLIENT_MUST_NOT_SET = ("x-forwarded-for", "x-request-id")
 
+#: A browser names the visit it is in with this header. The proxy records it in
+#: the ledger and does not forward it: it is for the truth, not for Apache.
+VISIT_HEADER = "X-Zodiarc-Visit"
+
 _MAX_HEADER_BYTES = 64 * 1024
 
 
@@ -56,6 +60,7 @@ class Forward(NamedTuple):
     actor: str
     method: str
     path: str
+    visit: object = None
 
 
 def _header_name(line):
@@ -145,8 +150,13 @@ def build_forward(request_line, raw_headers, peer_ip, port_map, port):
         request_line = " ".join(
             part for part in (method, target, protocol) if part is not None)
 
+    visit = None
+    for h in raw_headers:
+        if _header_name(h) == VISIT_HEADER.lower():
+            visit = h.split(":", 1)[1].strip()
     headers = [h for h in raw_headers
-               if _header_name(h) not in _CLIENT_MUST_NOT_SET]
+               if _header_name(h) not in _CLIENT_MUST_NOT_SET
+               and _header_name(h) != VISIT_HEADER.lower()]
     if host_override is not None:
         headers = [h for h in headers if _header_name(h) != "host"]
         headers.insert(0, f"Host: {host_override}")
@@ -158,7 +168,7 @@ def build_forward(request_line, raw_headers, peer_ip, port_map, port):
     return Forward(request_line=request_line, headers=headers,
                    request_id=request_id, client_ip=client_ip,
                    actor=binding.get("actor", "unknown"),
-                   method=method, path=target)
+                   method=method, path=target, visit=visit)
 
 
 class TagLedger:
@@ -173,7 +183,8 @@ class TagLedger:
     def __init__(self, fh):
         self._fh = fh
 
-    def record(self, *, request_id, client_ip, actor, method, path, ts=None):
+    def record(self, *, request_id, client_ip, actor, method, path, ts=None,
+               visit=None):
         self._fh.write(json.dumps({
             "request_id": request_id,
             "client_ip": client_ip,
@@ -181,6 +192,7 @@ class TagLedger:
             "ts": ts or datetime.now(timezone.utc).isoformat(),
             "method": method,
             "path": path,
+            "visit": visit,
         }, separators=(",", ":")) + "\n")
         # Per record, not per buffer: a proxy killed at the end of a run must
         # not take the last requests' labels with it.
@@ -245,7 +257,8 @@ async def _serve_connection(reader, writer, port_map, ledger):
 
                 ledger.record(request_id=plan.request_id,
                               client_ip=plan.client_ip, actor=plan.actor,
-                              method=plan.method, path=plan.path)
+                              method=plan.method, path=plan.path,
+                              visit=plan.visit)
 
                 response_head = await up_reader.readuntil(b"\r\n\r\n")
                 response_lines = response_head.decode("latin-1").split("\r\n")

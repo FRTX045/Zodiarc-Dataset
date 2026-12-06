@@ -124,6 +124,11 @@ class TestTheLedgerRecordsWhatHappened(TestWhatTheOperatorHandsBack):
             self.assertIn("expects", record)
             self.assertIn("achieved", record)
 
+    def test_every_record_names_the_campaign_as_its_visit(self):
+        # One campaign is one sitting: its phases are episodes inside one visit.
+        records = self.run_one("credential_hunter")
+        self.assertEqual({r["visit"] for r in records}, {"campaign-credential_hunter"})
+
     def test_what_it_achieved_is_taken_from_the_run(self):
         # This server admits anybody, so the credential attack works out a
         # login it was never given -- something only the run can know.
