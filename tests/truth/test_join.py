@@ -207,6 +207,15 @@ class TestDerivedLabels(JoinCase):
         self.assertEqual(self.truth_records[0]["category"], "access_control")
 
     def test_derived_episodes_change_id_when_the_activity_changes(self):
+        # A page's own stylesheet is not a change of activity (see
+        # TestVisits); a probe for /.env from the same client is.
+        self.write_tagged([TAGGED[0], TAGGED[2].replace("198.51.100.9", "203.0.113.5")])
+        self.write_ledger([
+            {"request_id": "r1", "client_ip": "203.0.113.5", "actor": "tool",
+             "method": "GET", "path": "/"},
+            {"request_id": "r3", "client_ip": "203.0.113.5", "actor": "tool",
+             "method": "GET", "path": "/.env"},
+        ])
         self.run_join(labeller=self.label)
         first, second = self.truth_records[0], self.truth_records[1]
         self.assertNotEqual(first["instance_id"], second["instance_id"])
@@ -240,6 +249,75 @@ class TestDerivedLabels(JoinCase):
              "method": "GET", "path": "/"},
         ])
         self.run_join(labeller=self.label)
+        ips = [line.split(" ")[0] for line in self.access_lines]
+        self.assertEqual(validate_records(self.truth_records, ips), [])
+
+
+def _line(rid, ip, path):
+    return f'{rid} {ip} - - [16/Aug/2026:09:00:01 +0000] "GET {path} HTTP/1.1" 200 1 "-" "U"'
+
+
+class TestVisits(JoinCase):
+    """The join writes each line's visit, and starts proxy episodes per visit."""
+
+    PATHS = {"/": "browsing", "/about": "browsing", "/login": "authentication",
+             "/assets/css/site.css": "static_asset", "/.env": "reconnaissance"}
+
+    def label(self, entry):
+        return self.PATHS[entry["path"]]
+
+    def run_lines(self, rows, **kwargs):
+        """rows: (request id, path, visit or None) for one browser client."""
+        self.write_tagged([_line(rid, "100.64.3.7", path) for rid, path, _ in rows])
+        self.write_ledger([{"request_id": rid, "client_ip": "100.64.3.7",
+                            "actor": "browser", "method": "GET", "path": path,
+                            "visit": visit} for rid, path, visit in rows])
+        self.run_join(labeller=self.label, visits_out=self.dir / "visits.txt", **kwargs)
+        return [r["instance_id"] for r in self.truth_records]
+
+    @property
+    def visits(self):
+        return (self.dir / "visits.txt").read_text().splitlines()
+
+    def test_visits_are_written_one_per_line_in_truth_order(self):
+        self.run_lines([("a", "/", "v1"), ("b", "/login", "v1"), ("c", "/", "v2")])
+        self.assertEqual(self.visits, ["v1", "v1", "v2"])
+
+    def test_lines_without_a_ledger_visit_share_their_address_visit(self):
+        # The malformed-noise source: one reserved address, some lines with a
+        # ledger entry that names no visit, some with no request id at all.
+        self.write_tagged([
+            '- 203.0.113.6 - - [16/Aug/2026:09:00:05 +0000] "GARBAGE" 400 352 "-" "-"',
+            'n1 203.0.113.6 - - [16/Aug/2026:09:00:06 +0000] "G3T /x HTTP/1.1" 400 1 "-" "-"',
+            '- 203.0.113.6 - - [16/Aug/2026:09:00:07 +0000] "GET /a b.php" 400 1 "-" "-"',
+        ])
+        self.write_ledger([{"request_id": "n1", "client_ip": "203.0.113.6",
+                            "actor": "noise", "category": "reconnaissance"}])
+        self.run_join(address_fallback={"203.0.113.6": "reconnaissance"},
+                      visits_out=self.dir / "visits.txt")
+        self.assertEqual(self.visits, ["address-203.0.113.6"] * 3)
+        self.assertEqual({r["instance_id"] for r in self.truth_records},
+                         {"203.0.113.6#1"})
+
+    def test_a_new_visit_starts_a_proxy_episode_even_for_the_same_category(self):
+        ids = self.run_lines([("a", "/", "v1"), ("b", "/about", "v1"), ("c", "/", "v2")])
+        self.assertEqual(ids[0], ids[1])
+        self.assertNotEqual(ids[1], ids[2])
+
+    def test_a_subresource_joins_the_current_proxy_episode(self):
+        ids = self.run_lines([("a", "/", "v1"), ("b", "/assets/css/site.css", "v1"),
+                              ("c", "/about", "v1")])
+        self.assertEqual(len(set(ids)), 1)
+
+    def test_a_subresource_first_in_a_visit_starts_an_episode(self):
+        ids = self.run_lines([("a", "/", "v1"), ("b", "/assets/css/site.css", "v2"),
+                              ("c", "/about", "v2")])
+        self.assertNotEqual(ids[0], ids[1])
+        self.assertNotEqual(ids[1], ids[2])
+
+    def test_the_visit_rules_still_satisfy_the_validator(self):
+        self.run_lines([("a", "/", "v1"), ("b", "/assets/css/site.css", "v1"),
+                        ("c", "/login", "v1"), ("d", "/", "v2")])
         ips = [line.split(" ")[0] for line in self.access_lines]
         self.assertEqual(validate_records(self.truth_records, ips), [])
 

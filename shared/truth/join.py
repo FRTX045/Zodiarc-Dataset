@@ -20,6 +20,7 @@ assumption anywhere.
 """
 
 import json
+import os
 from typing import NamedTuple
 
 from shared.truth.writer import CATEGORIES, TruthWriter
@@ -64,28 +65,47 @@ def _load_ledgers(paths):
     return entries
 
 
+#: Requests a page makes for its own files. On the proxy route they belong to
+#: the page's episode: loading a stylesheet is not a change of activity.
+SUBRESOURCES = frozenset({"static_asset", "api_call"})
+
+
+def default_visit(client_ip):
+    """The visit of a line whose ledger names none: one per address.
+
+    Tool runs, the malformed-noise source and anything unjoined each come from
+    an address of their own, so the address is the visit.
+    """
+    return f"address-{client_ip}"
+
+
 class _EpisodeCounter:
     """Assign instance ids to traffic whose ledger did not carry one.
 
-    Ids are handed out in *log* order, incrementing whenever a client's
-    category changes. Log order is the only order the truth file is read in, so
-    doing it here makes episode groups contiguous by construction rather than
-    by hope -- which is precisely what the validator checks.
+    Ids are handed out in *log* order, incrementing whenever a client's visit
+    changes, or its category changes to anything but a subresource. A
+    subresource joins the episode already open in the same visit, whose
+    category stays the page's. Log order is the only order the truth file is
+    read in, so doing it here makes episode groups contiguous by construction
+    rather than by hope -- which is precisely what the validator checks.
     """
 
     def __init__(self):
         self._seq = {}
         self._current = {}
 
-    def id_for(self, client_ip, category):
-        if self._current.get(client_ip) != category:
+    def id_for(self, client_ip, category, visit=None):
+        current = self._current.get(client_ip)
+        same_visit = current is not None and current[0] == visit
+        if not (same_visit and (current[1] == category
+                                or category in SUBRESOURCES)):
             self._seq[client_ip] = self._seq.get(client_ip, 0) + 1
-            self._current[client_ip] = category
+            self._current[client_ip] = (visit, category)
         return f"{client_ip}#{self._seq[client_ip]}"
 
 
 def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
-         labeller=None, address_fallback=None):
+         labeller=None, address_fallback=None, visits_out=None):
     """Derive access.log and truth.jsonl from the tagged log and the ledgers.
 
     Args:
@@ -104,6 +124,9 @@ def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
             lines carry neither a declared address nor an id. They are issued
             from addresses reserved for nothing else, which is what makes
             labelling by address exact here and nowhere else.
+        visits_out: where to write each line's visit, one per line in truth
+            order: the ledger entry's ``visit``, or `default_visit`. The remap
+            places visits; nothing else reads it.
 
     Returns:
         A JoinReport.
@@ -125,7 +148,9 @@ def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
 
     with open(tagged_log_path, "r", encoding="utf-8") as tagged, \
             open(access_out, "w", encoding="utf-8") as access, \
-            open(truth_out, "w", encoding="utf-8") as truth_fh:
+            open(truth_out, "w", encoding="utf-8") as truth_fh, \
+            open(visits_out if visits_out is not None else os.devnull, "w",
+                 encoding="utf-8", newline="\n") as visits:
         writer = TruthWriter(truth_fh, **header_kwargs)
 
         for raw in tagged:
@@ -150,8 +175,11 @@ def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
                 category = fallback.get(client_ip, UNKNOWN)
                 if category is not UNKNOWN and client_ip in fallback:
                     fallback_lines += 1
+                visit = default_visit(client_ip)
                 writer.write(client_ip=client_ip, category=category,
-                             instance_id=episodes.id_for(client_ip, category))
+                             instance_id=episodes.id_for(client_ip, category,
+                                                         visit))
+                visits.write(visit + "\n")
                 continue
 
             client_ip = entry["client_ip"]
@@ -172,12 +200,14 @@ def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
                     f"{category!r}, which is not in the controlled vocabulary"
                 )
 
+            visit = entry.get("visit") or default_visit(client_ip)
             instance_id = entry.get("instance_id")
             if instance_id is None:
-                instance_id = episodes.id_for(client_ip, category)
+                instance_id = episodes.id_for(client_ip, category, visit)
 
             writer.write(client_ip=client_ip, category=category,
                          instance_id=instance_id)
+            visits.write(visit + "\n")
 
     return JoinReport(lines=lines, unmatched_ids=unmatched,
                       unparsed_lines=unparsed,
