@@ -395,9 +395,20 @@ def _place(lines, records, *, start, duration_seconds, seed, unpaced,
         # redrawn. Anchored to the drawn start like everything else -- what is
         # preserved is the shape of the burst, not when it happened.
         captured = _offsets(matches, indices) if ip in unpaced else None
+        # Those offsets are start times written in completion order, so they
+        # can go backwards. Within an episode that is harmless; across one of
+        # a visit's episode changes it would interleave the two, so each
+        # episode starts no earlier than the latest line placed before it.
+        floor = peak = 0.0
+        episode = None
         for position, index in enumerate(indices):
             if captured is not None:
-                when_at[index] = drawn + timedelta(seconds=captured[position])
+                instance = records[index].get("instance_id")
+                if instance != episode:
+                    floor, episode = peak, instance
+                offset = max(captured[position], floor)
+                peak = max(peak, offset)
+                when_at[index] = drawn + timedelta(seconds=offset)
                 clock = when_at[index]
                 continue
             if position:

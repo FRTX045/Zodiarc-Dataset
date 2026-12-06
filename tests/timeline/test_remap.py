@@ -680,6 +680,28 @@ class TestVisitsAreWhatIsPlaced(unittest.TestCase):
             self.assertGreaterEqual((stamps[1] - stamps[0]).total_seconds(),
                                     _SESSION_GAP - 1)
 
+    def test_an_unpaced_visit_keeps_its_episodes_in_order(self):
+        # Apache stamps a request when it starts and writes it when it ends,
+        # so a tool's captured stamps can go backwards in log order. Within an
+        # episode that may reorder lines; across episodes it must not, or an
+        # episode reappears after another one in the shipped truth.
+        ip = "192.0.2.31"
+        lines = [line_for(ip, START, "/a"),
+                 line_for(ip, START + timedelta(seconds=2), "/b"),
+                 line_for(ip, START + timedelta(seconds=1), "/c")]
+        records = [{"line_no": n, "client_ip": ip, "category": category,
+                    "instance_id": instance}
+                   for n, (category, instance) in enumerate(
+                       [("injection", "e1"), ("injection", "e1"),
+                        ("path_traversal", "e2")], 1)]
+        out, recs, _ = remap_records(lines, records, start=START,
+                                     duration_seconds=86400, seed=5,
+                                     unpaced=frozenset({ip}),
+                                     visits=["address-" + ip] * 3)
+        self.assertEqual([r["instance_id"] for r in recs], ["e1", "e1", "e2"])
+        ips = [parse_line(line)["client_ip"] for line in out]
+        self.assertEqual(validate_records(recs, ips), [])
+
     def test_a_visit_split_in_the_capture_is_placed_as_two_runs(self):
         lines, records = one_client([("/", "browsing", "e1"),
                                      ("/a", "browsing", "e2"),
