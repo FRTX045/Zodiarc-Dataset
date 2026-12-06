@@ -57,7 +57,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from shared.timeline.remap import read_visits, remap_records  # noqa: E402
-from shared.truth.join import NO_ID, join  # noqa: E402
+from shared.truth.join import NO_ID, SUBRESOURCES, join  # noqa: E402
 from shared.truth.reader import read_truth  # noqa: E402
 from shared.truth.validate import validate_records  # noqa: E402
 from shared.verify.combined import LINE_RE, parse_line  # noqa: E402
@@ -68,7 +68,8 @@ _COMPACT = (",", ":")
 
 #: Dataset files hashed before and after. Missing ones are recorded as such.
 _DATASET_FILES = ("access.tagged.log", "access.raw.log", "truth.raw.jsonl",
-                  "access.log", "truth.jsonl", "MANIFEST.json")
+                  "visits.raw.txt", "access.log", "truth.jsonl",
+                  "MANIFEST.json")
 
 
 class RelabelError(Exception):
@@ -560,14 +561,15 @@ def _write_report(directory, report):
 
 
 def _join_into(dataset, ledger_files, labeller, directory, header,
-               address_fallback):
+               address_fallback, subresources):
     directory.mkdir()
     header_kwargs = {k: header[k] for k in
                      ("scenario", "seed", "source_file_id", "generated_at",
                       "kind", "version", "granularity") if k in header}
     join(dataset / "access.tagged.log", ledger_files,
          directory / "truth.raw.jsonl", directory / "access.raw.log",
-         header_kwargs, labeller=labeller, address_fallback=address_fallback)
+         header_kwargs, labeller=labeller, address_fallback=address_fallback,
+         subresources=subresources)
     same_log = ((directory / "access.raw.log").read_bytes()
                 == (dataset / "access.raw.log").read_bytes())
     (directory / "access.raw.log").unlink()
@@ -581,6 +583,11 @@ def _run(dataset, ledger_files, baseline_labels, candidate_labels, work,
     tagged_lines = _read_lines(dataset / "access.tagged.log")
     tagged_ids = {line.partition(" ")[0] for line in tagged_lines}
 
+    # A build made before visits has no visits.raw.txt, and its join cut a
+    # proxy episode at every change of category; replay it with that rule.
+    visits = read_visits(dataset / "visits.raw.txt")
+    subresources = SUBRESOURCES if visits is not None else frozenset()
+
     # Gate 1.
     report["ledgers"], entries = check_ledgers(ledger_files, tagged_ids)
     gates["1_ledgers"] = True
@@ -588,7 +595,8 @@ def _run(dataset, ledger_files, baseline_labels, candidate_labels, work,
     # Gate 2: the baseline reproduces the capture's truth exactly.
     header, raw_records = _truth(dataset / "truth.raw.jsonl")
     if not _join_into(dataset, ledger_files, load_labeller(baseline_labels),
-                      work / "baseline", header, address_fallback):
+                      work / "baseline", header, address_fallback,
+                      subresources):
         gates["2_baseline_join"] = False
         raise RelabelError("the baseline join does not reproduce "
                            "access.raw.log byte for byte")
@@ -605,7 +613,8 @@ def _run(dataset, ledger_files, baseline_labels, candidate_labels, work,
     # The candidate, at capture level. Written as diagnostics before any later
     # gate, so a remap that cannot be replayed still leaves the raw diff.
     if not _join_into(dataset, ledger_files, load_labeller(candidate_labels),
-                      work / "candidate", header, address_fallback):
+                      work / "candidate", header, address_fallback,
+                      subresources):
         raise RelabelError("the candidate join produced a different "
                            "access.raw.log; the join is not deterministic")
     _, candidate_raw = _truth(work / "candidate" / "truth.raw.jsonl")
@@ -627,7 +636,7 @@ def _run(dataset, ledger_files, baseline_labels, candidate_labels, work,
     new_lines, new_records, _ = remap_records(
         raw_lines, tracked, start=start, duration_seconds=duration_seconds,
         seed=seed, unpaced=unpaced,
-        visits=read_visits(dataset / "visits.raw.txt"))
+        visits=visits)
     perm = [record.pop("_src") for record in new_records]
     shipped_header, shipped_records = _truth(dataset / "truth.jsonl")
     if (("\n".join(new_lines) + "\n").encode("utf-8")

@@ -64,11 +64,13 @@ def _line(rid, ip, second, path, status=200):
             f'{status} 100 "-" "UA/1"')
 
 
-def build_fixture(root, tool=None, unpaced=frozenset()):
+def build_fixture(root, tool=None, unpaced=frozenset(), legacy=False):
     """Write a shipped miniature dataset and its ledgers under `root`.
 
     `tool` is an optional (address, [(request id, second offset, path)]) run
-    from the proxy, stamped as given so a test can make it go backwards."""
+    from the proxy, stamped as given so a test can make it go backwards.
+    `legacy` builds it as the 2026-10-06 builds were made: no visits, and a
+    proxy episode that ends at every change of category."""
     dataset, ledgers = root / "dataset", root / "ledger"
     dataset.mkdir()
     ledgers.mkdir()
@@ -81,9 +83,11 @@ def build_fixture(root, tool=None, unpaced=frozenset()):
         for k in range(n):
             rid = f"d-{ip}-{episode}-{k}"
             tagged.append(_line(rid, ip, second, f"/c/{episode}/{k}"))
-            driver.append({"request_id": rid, "client_ip": ip,
-                           "category": category,
-                           "instance_id": f"{ip}#{episode}"})
+            entry = {"request_id": rid, "client_ip": ip,
+                     "category": category, "instance_id": f"{ip}#{episode}"}
+            if not legacy:
+                entry["visit"] = f"driver-{ip}-{episode}"
+            driver.append(entry)
             second += 1
 
     # Several clients, several sessions each, interleaved with the browser, so
@@ -133,11 +137,16 @@ def build_fixture(root, tool=None, unpaced=frozenset()):
          dataset / "truth.raw.jsonl", dataset / "access.raw.log",
          dict(scenario="t-small", seed=SEED, source_file_id="access.log",
               generated_at="2026-09-07T14:44:38.217757+00:00"),
-         labeller=baseline, address_fallback=FALLBACK)
+         labeller=baseline, address_fallback=FALLBACK,
+         **({"subresources": frozenset()} if legacy else
+            {"visits_out": dataset / "visits.raw.txt"}))
     remap_files(dataset / "access.raw.log", dataset / "truth.raw.jsonl",
                 dataset / "access.log", dataset / "truth.jsonl",
                 start=START, duration_seconds=DURATION, seed=SEED,
-                unpaced=unpaced)
+                unpaced=unpaced,
+                **({} if legacy else
+                   {"visits_in": dataset / "visits.raw.txt",
+                    "visits_out": dataset / "visits.txt"}))
     (dataset / "MANIFEST.json").write_text(json.dumps({"seed": SEED}))
     return dataset, ledgers, labels_dir
 
@@ -196,6 +205,11 @@ class TestBaselineReproduction(RelabelCase):
         self.assertFalse(self.out.exists())
         self.assertTrue((failed / "report.json").is_file())
         self.assertEqual(self.truth_files(failed), [])
+
+    def test_the_visits_the_remap_replays_are_among_the_inputs_hashed(self):
+        report = self.run_relabel(candidate="baseline.py")
+        self.assertEqual(report["inputs"]["dataset/visits.raw.txt"],
+                         relabel.sha256(self.dataset / "visits.raw.txt"))
 
     def test_the_labeller_files_given_are_the_ones_used(self):
         report = self.run_relabel()
@@ -262,6 +276,34 @@ class TestACorrectionThatMergesEpisodes(RelabelCase):
 
     def test_the_dataset_is_untouched(self):
         self.assertEqual(self.report["inputs_unchanged"], True)
+
+
+class TestABuildMadeBeforeVisits(RelabelCase):
+    """A 2026-10-06 build: no visits.raw.txt, and its proxy episodes were cut
+    at every change of category, a page's stylesheet included."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.dataset, self.ledgers, self.labels = build_fixture(
+            self.root, legacy=True)
+        self.out = self.root / "out"
+
+    def browser_ids(self, path):
+        return [r["instance_id"] for r in self.records(path)
+                if r["client_ip"] == BROWSER]
+
+    def test_the_shipped_labeller_reproduces_it(self):
+        report = self.run_relabel(candidate="baseline.py")
+        self.assertTrue(all(report["gates"].values()), report["gates"])
+        self.assertEqual(self.changes(), [])
+
+    def test_its_episodes_are_cut_by_its_own_rule(self):
+        self.run_relabel()
+        self.assertEqual(self.browser_ids(self.dataset / "truth.jsonl"),
+                         [f"{BROWSER}#{n}" for n in (1, 2, 3, 4, 5)])
+        self.assertEqual(self.browser_ids(self.out / "truth.jsonl"),
+                         [f"{BROWSER}#{n}" for n in (1, 1, 1, 2, 3)])
 
 
 class TestAClientTheRemapReordersWithinItself(RelabelCase):

@@ -90,7 +90,8 @@ class _EpisodeCounter:
     rather than by hope -- which is precisely what the validator checks.
     """
 
-    def __init__(self):
+    def __init__(self, subresources=SUBRESOURCES):
+        self._subresources = subresources
         self._seq = {}
         self._current = {}
 
@@ -98,14 +99,15 @@ class _EpisodeCounter:
         current = self._current.get(client_ip)
         same_visit = current is not None and current[0] == visit
         if not (same_visit and (current[1] == category
-                                or category in SUBRESOURCES)):
+                                or category in self._subresources)):
             self._seq[client_ip] = self._seq.get(client_ip, 0) + 1
             self._current[client_ip] = (visit, category)
         return f"{client_ip}#{self._seq[client_ip]}"
 
 
 def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
-         labeller=None, address_fallback=None, visits_out=None):
+         labeller=None, address_fallback=None, visits_out=None,
+         subresources=SUBRESOURCES):
     """Derive access.log and truth.jsonl from the tagged log and the ledgers.
 
     Args:
@@ -127,6 +129,9 @@ def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
         visits_out: where to write each line's visit, one per line in truth
             order: the ledger entry's ``visit``, or `default_visit`. The remap
             places visits; nothing else reads it.
+        subresources: categories that join the open episode of their visit.
+            Empty replays the rule builds made before visits used, where any
+            change of category starts an episode.
 
     Returns:
         A JoinReport.
@@ -143,7 +148,7 @@ def join(tagged_log_path, ledger_paths, truth_out, access_out, header_kwargs,
                 f"address fallback for {address} names category {category!r}, "
                 f"which is not in the controlled vocabulary")
 
-    episodes = _EpisodeCounter()
+    episodes = _EpisodeCounter(subresources)
     lines = unmatched = unparsed = fallback_lines = 0
 
     with open(tagged_log_path, "r", encoding="utf-8") as tagged, \
