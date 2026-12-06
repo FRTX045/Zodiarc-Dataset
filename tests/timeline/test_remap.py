@@ -702,6 +702,23 @@ class TestVisitsAreWhatIsPlaced(unittest.TestCase):
         ips = [parse_line(line)["client_ip"] for line in out]
         self.assertEqual(validate_records(recs, ips), [])
 
+    def test_an_unpaced_first_episode_keeps_its_backwards_offsets(self):
+        # Only an episode change raises the floor: a line stamped a second
+        # before the run's first one still ships a second before it, as it did
+        # before visits, so older builds replay byte for byte.
+        ip = "192.0.2.31"
+        lines = [line_for(ip, START + timedelta(seconds=1), "/a"),
+                 line_for(ip, START, "/b")]
+        records = [{"line_no": n, "client_ip": ip, "category": "injection",
+                    "instance_id": "e1"} for n in (1, 2)]
+        for visits in (None, ["address-" + ip] * 2):
+            out, _, _ = remap_records(lines, records, start=START,
+                                      duration_seconds=86400, seed=5,
+                                      unpaced=frozenset({ip}), visits=visits)
+            stamps = [parse_line(line)["ts"] for line in out]
+            self.assertEqual((stamps[1] - stamps[0]).total_seconds(), 1)
+            self.assertIn("/b", out[0])
+
     def test_a_visit_split_in_the_capture_is_placed_as_two_runs(self):
         lines, records = one_client([("/", "browsing", "e1"),
                                      ("/a", "browsing", "e2"),

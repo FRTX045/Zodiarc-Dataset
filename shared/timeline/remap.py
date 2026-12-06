@@ -398,8 +398,9 @@ def _place(lines, records, *, start, duration_seconds, seed, unpaced,
         # Those offsets are start times written in completion order, so they
         # can go backwards. Within an episode that is harmless; across one of
         # a visit's episode changes it would interleave the two, so each
-        # episode starts no earlier than the latest line placed before it.
-        floor = peak = 0.0
+        # episode after the first starts no earlier than the latest line
+        # placed before it.
+        floor = peak = float("-inf")
         episode = None
         for position, index in enumerate(indices):
             if captured is not None:
