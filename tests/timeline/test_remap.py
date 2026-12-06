@@ -17,7 +17,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from shared.timeline.arrivals import arrival_times_for_count
-from shared.timeline.remap import remap_placement, remap_records
+from shared.timeline.remap import (_HUMAN_SHAPE, _SESSION_GAP, remap_files,
+                                   remap_placement, remap_records)
 from shared.truth.validate import validate_records
 from shared.verify.combined import parse_line
 
@@ -632,6 +633,88 @@ class TestLinesThatDoNotParse(unittest.TestCase):
         self.assertEqual(len(out), len(lines))
         self.assertEqual(report.unparsed_lines, 1)
         self.assertIn("this is not a combined log line at all", out)
+
+
+
+def one_client(rows, ip="203.0.113.77"):
+    """rows: (path, category, instance) for one client, captured in a burst."""
+    lines = [line_for(ip, START, path) for path, _, _ in rows]
+    records = [{"line_no": n, "client_ip": ip, "category": category,
+                "instance_id": instance}
+               for n, (_, category, instance) in enumerate(rows, 1)]
+    return lines, records
+
+
+def remapped(lines, records, visits, seed=3):
+    out, recs, _ = remap_records(lines, records, start=START,
+                                 duration_seconds=7 * 86400, seed=seed,
+                                 visits=visits)
+    return [parse_line(line)["ts"] for line in out], recs
+
+
+class TestVisitsAreWhatIsPlaced(unittest.TestCase):
+    """A session is a visit. An episode change inside one is just a request."""
+
+    def test_without_visits_the_output_is_unchanged(self):
+        lines, records = a_run()
+        plain = remap_records(lines, records, start=START,
+                              duration_seconds=86400, seed=9)
+        by_episode = remap_records(lines, records, start=START,
+                                   duration_seconds=86400, seed=9,
+                                   visits=[r["instance_id"] for r in records])
+        self.assertEqual(plain[:2], by_episode[:2])
+
+    def test_an_episode_change_inside_a_visit_is_paced_like_any_request(self):
+        lines, records = one_client([("/", "browsing", "e1"),
+                                     ("/login", "authentication", "e2")])
+        stamps, recs = remapped(lines, records, ["v1", "v1"])
+        self.assertEqual([r["instance_id"] for r in recs], ["e1", "e2"])
+        self.assertLessEqual((stamps[1] - stamps[0]).total_seconds(),
+                             _HUMAN_SHAPE[2] + 1)
+
+    def test_a_new_visit_is_at_least_the_session_gap_later(self):
+        lines, records = one_client([("/", "browsing", "e1"),
+                                     ("/", "browsing", "e2")])
+        for seed in range(20):
+            stamps, _ = remapped(lines, records, ["v1", "v2"], seed=seed)
+            self.assertGreaterEqual((stamps[1] - stamps[0]).total_seconds(),
+                                    _SESSION_GAP - 1)
+
+    def test_a_visit_split_in_the_capture_is_placed_as_two_runs(self):
+        lines, records = one_client([("/", "browsing", "e1"),
+                                     ("/a", "browsing", "e2"),
+                                     ("/b", "browsing", "e3")])
+        out, recs, _ = remap_records(lines, records, start=START,
+                                     duration_seconds=86400, seed=4,
+                                     visits=["v1", "v2", "v1"])
+        ips = [parse_line(line)["client_ip"] for line in out]
+        self.assertEqual(validate_records(recs, ips), [])
+
+    def test_remap_files_writes_visits_in_shipped_order(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        lines, records = a_run(n_clients=4)
+        visits = [f"visit-{r['instance_id']}" for r in records]
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            nl = "\n"
+            (d / "raw.log").write_text(nl.join(lines) + nl, encoding="utf-8")
+            (d / "raw.jsonl").write_text(
+                json.dumps({"kind": "logarc-truth", "version": 1, "scenario": "t",
+                            "seed": 1, "source_file_id": "access.log",
+                            "granularity": "category",
+                            "generated_at": "2026-03-09T00:00:00+00:00"}) + nl
+                + "".join(json.dumps(r) + nl for r in records), encoding="utf-8")
+            (d / "visits.raw.txt").write_text(nl.join(visits) + nl, encoding="utf-8")
+            remap_files(d / "raw.log", d / "raw.jsonl", d / "out.log", d / "out.jsonl",
+                        start=START, duration_seconds=86400, seed=2,
+                        visits_in=d / "visits.raw.txt", visits_out=d / "visits.txt")
+            shipped = (d / "visits.txt").read_text(encoding="utf-8").splitlines()
+            out_records = [json.loads(x) for x in
+                           (d / "out.jsonl").read_text(encoding="utf-8").splitlines()[1:]]
+        self.assertEqual(shipped, [f"visit-{r['instance_id']}" for r in out_records])
 
 
 if __name__ == "__main__":

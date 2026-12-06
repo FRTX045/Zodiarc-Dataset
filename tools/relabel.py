@@ -56,7 +56,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from shared.timeline.remap import remap_records  # noqa: E402
+from shared.timeline.remap import read_visits, remap_records  # noqa: E402
 from shared.truth.join import NO_ID, join  # noqa: E402
 from shared.truth.reader import read_truth  # noqa: E402
 from shared.truth.validate import validate_records  # noqa: E402
@@ -626,7 +626,8 @@ def _run(dataset, ledger_files, baseline_labels, candidate_labels, work,
                for index, record in enumerate(raw_records)]
     new_lines, new_records, _ = remap_records(
         raw_lines, tracked, start=start, duration_seconds=duration_seconds,
-        seed=seed, unpaced=unpaced)
+        seed=seed, unpaced=unpaced,
+        visits=read_visits(dataset / "visits.raw.txt"))
     perm = [record.pop("_src") for record in new_records]
     shipped_header, shipped_records = _truth(dataset / "truth.jsonl")
     if (("\n".join(new_lines) + "\n").encode("utf-8")

@@ -33,7 +33,7 @@ CAPTURE = [
 IDS = ["a" * 32, "b" * 32, "-", "-", "c" * 32]
 
 
-def a_build():
+def a_build(visits=None):
     out = Path(tempfile.mkdtemp())
     raw = [f"{ip} - - [09/Mar/2026:00:00:0{i} +0000] {rest}"
            for i, (ip, rest, _) in enumerate(CAPTURE)]
@@ -52,7 +52,10 @@ def a_build():
     (out / "access.tagged.log").write_text(
         "\n".join(f"{i} {line}" for i, line in zip(IDS, raw)) + "\n")
     shipped, truth, _ = remap_records(raw, records, start=START,
-                                      duration_seconds=3600, seed=SEED)
+                                      duration_seconds=3600, seed=SEED,
+                                      visits=visits)
+    if visits is not None:
+        (out / "visits.raw.txt").write_text("\n".join(visits) + "\n")
     (out / "access.log").write_text("\n".join(shipped) + "\n")
     write_truth(out / "truth.jsonl", truth)
     return out
@@ -61,6 +64,16 @@ def a_build():
 def render(build):
     return render_dataset(build, timeline=TIMELINE, seed=SEED,
                           unpaced=frozenset())
+
+
+class TestABuildTimedByVisit(unittest.TestCase):
+
+    def test_it_renders_by_replaying_the_remap_with_the_builds_visits(self):
+        # One client's two lines as two visits: placed apart, which a replay
+        # that ignored visits.raw.txt would not reproduce.
+        build = a_build(visits=["v1", "v2", "x", "y", "z"])
+        manifest = render(build)
+        self.assertEqual(set(manifest["formats"]), {f.name for f in FORMATS})
 
 
 class TestEveryFormatIsWritten(unittest.TestCase):

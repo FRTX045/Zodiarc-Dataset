@@ -50,8 +50,8 @@ CANDIDATE_LABELS = BASELINE_LABELS.replace(
     'return "access_control"', 'return "browsing"')
 
 #: The browser's run under the baseline: browsing, access_control, browsing,
-#: static_asset, browsing -- five derived episodes. Under the candidate the
-#: first three merge.
+#: static_asset, browsing -- three derived episodes, because the stylesheet
+#: and the page after it stay in the third. Under the candidate all merge.
 BROWSER_PATHS = ["/", "/account/", "/c/tools", "/assets/site.css", "/p/7"]
 
 
@@ -217,10 +217,12 @@ class TestACorrectionThatMergesEpisodes(RelabelCase):
 
     def test_the_merged_ids_are_exact(self):
         before = self.browser_ids(self.records(self.dataset / "truth.jsonl"))
-        self.assertEqual(before, [f"{BROWSER}#{n}" for n in (1, 2, 3, 4, 5)])
-        # One episode for the first three, and the later ones renumbered.
+        # The stylesheet is a subresource, so it and the browsing page after
+        # it stay in the /c/tools episode.
+        self.assertEqual(before, [f"{BROWSER}#{n}" for n in (1, 2, 3, 3, 3)])
+        # One episode for all five once /account/ is browsing.
         self.assertEqual(self.browser_ids(self.shipped),
-                         [f"{BROWSER}#{n}" for n in (1, 1, 1, 2, 3)])
+                         [f"{BROWSER}#{n}" for n in (1, 1, 1, 1, 1)])
 
     def test_one_category_change_and_two_removed_cuts_not_a_renumbering(self):
         kinds = [c["kind"] for c in self.changes()]
@@ -279,12 +281,13 @@ class TestAClientTheRemapReordersWithinItself(RelabelCase):
             self.root, tool=(self.TOOL, self.TOOL_LINES),
             unpaced=frozenset({self.TOOL}))
         self.out = self.root / "out"
-        # Splits the tool's one episode: its stylesheet request becomes a
-        # static_asset instead of part of the enumeration run.
+        # Splits the tool's one episode: its stylesheet request becomes
+        # reconnaissance instead of part of the enumeration run. Not
+        # static_asset, which as a subresource would join the run's episode.
         (self.labels / "tool-split.py").write_text(BASELINE_LABELS.replace(
-            'if (entry.get("actor") or "").startswith("tool:"):',
-            'if (entry.get("actor") or "").startswith("tool:") '
-            'and not route.endswith(".css"):'))
+            'return "enumeration"',
+            'return "reconnaissance" if route.endswith(".css") '
+            'else "enumeration"'))
 
     def run_relabel(self, candidate, **kwargs):
         return super().run_relabel(candidate=candidate,

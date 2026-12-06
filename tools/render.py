@@ -30,7 +30,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from shared.render.formats import FORMATS  # noqa: E402
-from shared.timeline.remap import remap_placement  # noqa: E402
+from shared.timeline.remap import read_visits, remap_placement  # noqa: E402
 from shared.truth.reader import read_truth  # noqa: E402
 from shared.verify.combined import LINE_RE, parse_tagged  # noqa: E402
 from shared.render.formats import Request  # noqa: E402
@@ -70,7 +70,7 @@ def requests_of(build, *, timeline, seed, unpaced):
     placement = remap_placement(
         raw, list(raw_records), start=datetime.fromisoformat(timeline["start"]),
         duration_seconds=timeline["duration_seconds"], seed=seed,
-        unpaced=unpaced)
+        unpaced=unpaced, visits=read_visits(build / "visits.raw.txt"))
 
     requests = []
     for n, (line, (source, when)) in enumerate(zip(shipped, placement), 1):

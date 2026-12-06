@@ -779,7 +779,8 @@ def run_build(project, tier, *, repo=REPO, runner=default_runner, now=None,
                  source_file_id="access.log",
                  generated_at=started_at.isoformat(),
                  kind=scenario.get("kind", "logarc-truth")),
-            labeller=categorise, address_fallback=address_fallback)
+            labeller=categorise, address_fallback=address_fallback,
+            visits_out=out / "visits.txt")
 
     def remap_clock():
         """Put the captured log on a realistic clock, keeping the capture.
@@ -794,9 +795,9 @@ def run_build(project, tier, *, repo=REPO, runner=default_runner, now=None,
         if not timeline.get("remap"):
             state["remap"] = None
             return
-        for name in ("access.log", "truth.jsonl"):
+        for name in ("access.log", "truth.jsonl", "visits.txt"):
             raw = name.replace(".log", ".raw.log").replace(
-                ".jsonl", ".raw.jsonl")
+                ".jsonl", ".raw.jsonl").replace(".txt", ".raw.txt")
             (out / name).replace(out / raw)
         # The tool containers are the one thing here nobody paced: `runner.py`
         # divides an operator's pauses by the pace factor, but `toolruns.py`
@@ -811,7 +812,10 @@ def run_build(project, tier, *, repo=REPO, runner=default_runner, now=None,
             unpaced=frozenset(run.address for run in TOOL_RUNS),
             start=datetime.fromisoformat(timeline["start"]),
             duration_seconds=timeline["duration_seconds"],
-            seed=scenario["seed"])
+            seed=scenario["seed"],
+            # Sessions are visits: the join wrote one per line, and the remap
+            # ships them in the order it ships the lines.
+            visits_in=out / "visits.raw.txt", visits_out=out / "visits.txt")
 
     def check():
         _, records = read_truth(out / "truth.jsonl")

@@ -612,3 +612,44 @@ class TestTheAdministratorsStep(unittest.TestCase):
         state = dict(zip(step.__code__.co_freevars,
                          (c.cell_contents for c in step.__closure__)))["state"]
         self.assertEqual(state["admins"]["requests"], {first: 3, second: 1})
+
+
+class TestTheVisitsFile(unittest.TestCase):
+    """The join writes each line's visit; the remap reads it and ships it."""
+
+    Captured = TestTheAdministratorsStep.Captured
+    build_steps = TestTheAdministratorsStep.build_steps
+
+    def test_the_join_and_remap_steps_write_both_visit_files(self):
+        import json
+        import shutil
+
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        project = repo / "projects" / "apache-shopfront"
+        for name in ("scenarios/small.toml", "labels.py", "attacks/toolruns.py"):
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO / "projects" / "apache-shopfront" / name, project / name)
+        ledgers = project / "traffic" / "ledger"
+        ledgers.mkdir(parents=True)
+        (ledgers / "driver.jsonl").write_text("".join(json.dumps(
+            {"request_id": rid, "client_ip": "203.0.113.5", "category": category,
+             "instance_id": f"203.0.113.5#{n}", "visit": "driver-1"}) + "\n"
+            for n, (rid, category) in enumerate(
+                (("r1", "browsing"), ("r2", "authentication")), 1)))
+
+        steps = self.build_steps(repo)
+        join_step = steps["joining the labels"]
+        out = dict(zip(join_step.__code__.co_freevars,
+                       (c.cell_contents for c in join_step.__closure__)))["out"]
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "access.tagged.log").write_text(
+            'r1 203.0.113.5 - - [16/Aug/2026:09:00:01 +0000] "GET / HTTP/1.1" 200 1 "-" "U"\n'
+            'r2 203.0.113.5 - - [16/Aug/2026:09:00:01 +0000] "GET /login HTTP/1.1" 200 1 "-" "U"\n')
+        join_step()
+        steps["putting the log on a realistic clock"]()
+
+        self.assertEqual((out / "visits.raw.txt").read_text().splitlines(),
+                         ["driver-1", "driver-1"])
+        self.assertEqual((out / "visits.txt").read_text().splitlines(),
+                         ["driver-1", "driver-1"])

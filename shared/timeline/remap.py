@@ -171,27 +171,33 @@ def _offsets(matches, indices):
     return seconds
 
 
-def _episodes(records):
-    """Group line indices into sessions: a contiguous run of one instance_id
-    for one client. Grouping by the id alone would silently merge two sessions
-    that reused it, which `validate_records` forbids but this module should
-    not depend on having been checked first."""
+def _episodes(records, visits=None):
+    """Group line indices into sessions: a contiguous run of one visit for one
+    client, or of one instance_id when no visits are given. Grouping by the id
+    alone would silently merge two sessions that reused it, which
+    `validate_records` forbids but this module should not depend on having
+    been checked first."""
     groups, current, active = [], {}, {}
     for index, record in enumerate(records):
         ip = record.get("client_ip")
-        instance = record.get("instance_id")
-        if active.get(ip) != instance:
-            active[ip] = instance
+        key = record.get("instance_id") if visits is None else visits[index]
+        if active.get(ip) != key:
+            active[ip] = key
             current[ip] = len(groups)
             groups.append((ip, []))
         groups[current[ip]][1].append(index)
     return groups
 
 
+def read_visits(path):
+    """A build's visits, one per line, or None for a build made without them."""
+    if path is None or not path.exists():
+        return None
+    return path.read_text(encoding="utf-8").splitlines()
 
 
 def remap_records(lines, records, *, start, duration_seconds, seed,
-                  unpaced=frozenset()):
+                  unpaced=frozenset(), visits=None):
     """Return ``(new_lines, new_records, RemapReport)``.
 
     Args:
@@ -213,6 +219,11 @@ def remap_records(lines, records, *, start, duration_seconds, seed,
             requests took 9 seconds in the capture and 11,533 in the log that
             shipped. Whoever calls this knows which of its sources it paced;
             this module cannot tell from a truth record.
+        visits: one visit id per line, as the join writes them. A session is
+            then a visit: an episode change inside one gets the same pause as
+            any other request, and only a new visit gets a start of its own.
+            Without it, a session is an episode, as builds before visits were
+            recorded were made.
 
     Raises:
         ValueError: if the counts disagree, or if any record names a different
@@ -222,7 +233,7 @@ def remap_records(lines, records, *, start, duration_seconds, seed,
     """
     placed = _place(lines, records, start=start,
                     duration_seconds=duration_seconds, seed=seed,
-                    unpaced=unpaced)
+                    unpaced=unpaced, visits=visits)
     order, when_at, matches = placed.order, placed.when_at, placed.matches
 
     new_lines, new_records = [], []
@@ -246,14 +257,19 @@ def remap_records(lines, records, *, start, duration_seconds, seed,
         description=(
             "Timestamps were rewritten: session starts redrawn from the "
             "diurnal and weekly curves, spacing within a session "
-            "reconstructed from what each request was. Every other byte of "
-            "every line, and the order of requests within a session, is as "
-            "captured. access.raw.log is the log Apache wrote."),
+            "reconstructed from what each request was. "
+            + ("A session is one visit, so a change of activity inside a "
+               "visit is paced like any other request. " if visits is not None
+               else "A session is one episode. ")
+            + "Every other byte of every line is as captured, and so is the "
+            "order of requests within a session, except where an unpaced "
+            "tool's captured times were out of log order. access.raw.log is "
+            "the log Apache wrote."),
     )
 
 
 def remap_placement(lines, records, *, start, duration_seconds, seed,
-                    unpaced=frozenset()):
+                    unpaced=frozenset(), visits=None):
     """Where each line of the rewritten log came from, and its exact time.
 
     One ``(capture_index, when)`` per line of what `remap_records` writes, in
@@ -263,7 +279,7 @@ def remap_placement(lines, records, *, start, duration_seconds, seed,
     """
     placed = _place(lines, records, start=start,
                     duration_seconds=duration_seconds, seed=seed,
-                    unpaced=unpaced)
+                    unpaced=unpaced, visits=visits)
     return [(index, placed.when_at[index]) for index in placed.order]
 
 
@@ -277,13 +293,18 @@ class _Placed(NamedTuple):
     original: list
 
 
-def _place(lines, records, *, start, duration_seconds, seed, unpaced):
+def _place(lines, records, *, start, duration_seconds, seed, unpaced,
+           visits=None):
     from shared.timeline.arrivals import arrival_times_for_count
 
     if len(lines) != len(records):
         raise ValueError(
             f"the log has {len(lines)} lines but the truth file has "
             f"{len(records)} records; they must correspond one to one")
+    if visits is not None and len(visits) != len(lines):
+        raise ValueError(
+            f"the log has {len(lines)} lines but there are {len(visits)} "
+            f"visits; they must correspond one to one")
 
     matches = [LINE_RE.match(line.rstrip("\r\n")) for line in lines]
     unparsed = sum(1 for m in matches if m is None)
@@ -295,7 +316,7 @@ def _place(lines, records, *, start, duration_seconds, seed, unpaced):
                 f"the truth record says {record.get('client_ip')!r}")
 
     original = [m.group("ts") for m in matches if m]
-    groups = _episodes(records)
+    groups = _episodes(records, visits)
 
     # One draw per session from the arrival curve, handed out in a **shuffled**
     # order, then sorted back into place within each address.
@@ -397,8 +418,12 @@ def _span_of(stamps):
 
 
 def remap_files(log_path, truth_path, out_log, out_truth, *,
-                start, duration_seconds, seed, unpaced=frozenset()):
+                start, duration_seconds, seed, unpaced=frozenset(),
+                visits_in=None, visits_out=None):
     """Remap a log and its truth file on disk, header preserved.
+
+    With `visits_in` (one visit per captured line, as the join writes them)
+    sessions are visits, and `visits_out` receives them in the shipped order.
 
     The whole log is held in memory: the sort is global, so there is no
     streaming version of this. At the medium tier that is roughly 200 MB of
@@ -412,13 +437,20 @@ def remap_files(log_path, truth_path, out_log, out_truth, *,
     lines = log_path.read_text(encoding="utf-8",
                                errors="replace").splitlines()
     header, records = read_truth(truth_path)
+    visits = read_visits(visits_in)
+    tracked = [dict(record, _src=index) for index, record in enumerate(records)]
     new_lines, new_records, report = remap_records(
-        lines, list(records), start=start,
-        duration_seconds=duration_seconds, seed=seed, unpaced=unpaced)
+        lines, tracked, start=start,
+        duration_seconds=duration_seconds, seed=seed, unpaced=unpaced,
+        visits=visits)
+    order = [record.pop("_src") for record in new_records]
 
     out_log.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
     with open(out_truth, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(header, separators=(",", ":")) + "\n")
         for record in new_records:
             fh.write(json.dumps(record, separators=(",", ":")) + "\n")
+    if visits is not None and visits_out is not None:
+        with open(visits_out, "w", encoding="utf-8", newline="\n") as fh:
+            fh.writelines(visits[index] + "\n" for index in order)
     return report
